@@ -200,6 +200,8 @@ async function settle(doc) {
   await Promise.race([doc.fonts?.ready, wait(SETTLE_MS)]); // the fonts the new content asked for
 }
 
+const endless = new WeakMap(); // an element → its endless animations, stopped (see passesThrough)
+
 /**
  * Stops a page's animations and transitions, so it's measured as it is once they're over, not wherever
  * they happen to be: the ones that end are finished, and the endless ones (a spinner's) canceled.
@@ -216,6 +218,7 @@ function stopAnimations(doc) {
     } catch {
       // It can't finish, as at a playback rate of 0
     }
+    if (endTime === Infinity && !effect.pseudoElement) endless.set(effect.target, [...(endless.get(effect.target) ?? []), animation]);
     animation.cancel();
   }
 }
@@ -490,7 +493,7 @@ function textLayout(text, slack, parent, body, measures) {
         const overflow = { x: s.overflowX, y: s.overflowY };
         const hides = past.filter((axis) => CLIPS.has(overflow[axis]));
         const scrolls = past.filter((axis) => SCROLLS.has(overflow[axis]));
-        if (hides.some((axis) => putOutside(text, slack, parent, el, axis, measures))) return { kept: true };
+        if (hides.some((axis) => putOutside(text, slack, parent, el, axis, measures) || passesThrough(text, parent, el, axis, measures))) return { kept: true };
         if (hides.length) return { cut: { el, overflow: overflow[hides[0]] }, kept: true };
         if (scrolls.length) return { spill: scrolls.some((axis) => spill?.past.includes(axis)) ? undefined : spill?.el, kept: true };
         if (!loose) spill ||= { el, past };
@@ -518,8 +521,8 @@ function waysPast(inner, outer, slack = { x: 1, y: 1 }) {
  * put it there:
  *
  *   - It's in a box positioned absolutely or fixed that is wholly outside too: a closed drawer.
- *   - Across, it's on another slide, about as wide as the box that hides it, or in a row that moves: a
- *     carousel's track, a ticker.
+ *   - Across, it's on another slide, about as wide as the box that hides it, or in a row that has
+ *     moved, or is about to: a carousel's track.
  *   - Down, it's on another slide in something that moves: a counter's digits. A block below the edge
  *     that doesn't move is most often one that didn't fit.
  */
@@ -539,11 +542,33 @@ function putOutside(text, slack, parent, hider, axis, { style, rect }) {
     const r = rect(el);
     if ((s.position === 'absolute' || s.position === 'fixed') && outside(r, 1)) return true;
     slide ||= r[end] - r[start] > (to - from) * 0.75 && outside(r, (to - from) * 0.25);
-    moves ||= [s.transform, s.translate].some((value) => value && value !== 'none')
-      || /\b(?:transform|translate)\b/.test(s.willChange)
-      || (s.animationName !== 'none' && /\binfinite\b/.test(s.animationIterationCount));
+    moves ||= [s.transform, s.translate].some((value) => value && value !== 'none') || /\b(?:transform|translate)\b/.test(s.willChange);
   }
   return axis === 'x' ? slide || moves : slide && moves;
+}
+
+/**
+ * Whether text past a box that hides it, across (x) or down (y), shows in turn: an endless animation,
+ * stopped by now, moves it by as much as it's past the box, or through more than half of the box. A
+ * ticker, words that take turns on a line, a long title that slides to its end; not a label that wiggles.
+ */
+function passesThrough(text, parent, hider, axis, { rect }) {
+  const [start, end] = SIDES[axis];
+  const box = rect(hider);
+  const past = Math.max(box[start] - text[start], text[end] - box[end]);
+  const enough = Math.min(past, (box[end] - box[start]) / 2);
+  for (let el = parent; el !== hider; el = el.parentElement) {
+    for (const animation of endless.get(el) ?? []) {
+      const { delay, duration } = animation.effect.getComputedTiming();
+      const places = [0, 0.25, 0.5, 0.75, 0.99].map((part) => {
+        animation.currentTime = delay + duration * part;
+        return el.getBoundingClientRect()[start];
+      });
+      animation.cancel();
+      if (Math.max(...places) - Math.min(...places) > enough - 1) return true;
+    }
+  }
+  return false;
 }
 
 /**

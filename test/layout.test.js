@@ -96,6 +96,24 @@ const MEANT = {
       <path id="ring" fill="none" d="M100 100m-85 0a85 85 0 1 1 170 0a85 85 0 1 1-170 0"/>
       <text font-size="20"><textPath href="#ring" textLength="526">Put your event on the calendar</textPath></text>
     </svg>`,
+  // It all shows in turn: a ticker, one that a script moves, words on a line, a title that slides to its end
+  passing: `<style>
+      @keyframes pass { to { transform: translateX(-50%); } }
+      @keyframes turn { 0%, 30% { translate: 0 0; } 35%, 65% { translate: 0 -24px; } 70%, 100% { translate: 0 -48px; } }
+      @keyframes reveal { to { transform: translateX(calc(120px - 100%)); } }
+      .box { overflow: hidden; }
+      .row { display: flex; width: max-content; }
+      .row span { flex: none; width: 140px; }
+      .ticker { animation: pass 20s linear infinite; }
+      .line { height: 24px; }
+      .words { animation: turn 6s infinite; }
+      .title { width: max-content; animation: reveal 4s infinite alternate; }
+    </style>
+    <div class="box"><div class="row ticker">${'<span>Pizza</span><span>Tacos</span><span>Sushi</span>'.repeat(2)}</div></div>
+    <div class="box"><div class="row script">${'<span>Pizza</span><span>Tacos</span><span>Sushi</span>'.repeat(2)}</div></div>
+    <div class="box line"><div class="words"><div>Pizza</div><div>Tacos</div><div>Sushi</div></div></div>
+    <div class="box" style="width: 120px"><p class="title">Pepperoni with extra cheese</p></div>
+    <script>document.querySelector('.script').animate([{ transform: 'none' }, { transform: 'translateX(-50%)' }], { duration: 20000, iterations: Infinity });</script>`,
 };
 
 // Content that doesn't fit, and what the check says of it
@@ -166,6 +184,11 @@ const WRONG = {
         <text font-size="18"><textPath href="#ring" textLength="595">Put your event on the calendar</textPath></text>
       </svg>`,
     problems: [{ level: 'layout', kind: 'cut', selector: 'svg.seal', overflow: 'hidden', text: 'Put your event on the calendar' }],
+  },
+  'a label its box cuts off, though it wiggles': {
+    html: `<style>@keyframes wiggle { 50% { transform: translateX(4px); } }</style>
+      <div class="box" style="width: 80px; overflow: hidden"><p style="width: max-content; animation: wiggle 1s infinite">Pepperoni with extra cheese</p></div>`,
+    problems: [{ level: 'layout', kind: 'cut', selector: '.box', overflow: 'hidden', text: 'Pepperoni with extra cheese' }],
   },
   // The check doesn't wait for it: it sees the page as it is once its animations are over
   'a word wider than its box, which fades in a minute later': {
