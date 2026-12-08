@@ -1,6 +1,6 @@
 // Checking the designs (`htmlboard check`). Each design loads afresh, out of sight, in a frame of its
 // size, so the check sees the files as they are now, whatever the canvas shows (a filter, a reload
-// on its way). Once its page settles, the check reads what went wrong:
+// on its way). Once its page settles, and its animations are stopped, the check reads what went wrong:
 //
 //   - what the probe noted while the page built (probe.js, which the server puts in framed pages):
 //     script errors, console.error, files that didn't load;
@@ -46,13 +46,14 @@ export function hiddenBox() {
  * A design's page loaded afresh in a frame of its size in `box`, once it has settled: the frame,
  * its window and document (none when there's no page to see), and whether it finished loading in
  * time. With `grow`, a design without a height of its own gets a frame as tall as its page, as the
- * canvas shows it. `theme`: the theme to show it in (see theme.js); without one, the page's own, in
- * the system's light mode (the same whatever the person's computer is set to), or the one `own` says
- * (a picture for a canvas on a computer set to dark). The caller removes the frame.
+ * canvas shows it. With `still`, its animations are stopped (see stopAnimations), to measure it.
+ * `theme`: the theme to show it in (see theme.js); without one, the page's own, in the system's light
+ * mode (the same whatever the person's computer is set to), or the one `own` says (a picture for a
+ * canvas on a computer set to dark). The caller removes the frame.
  *
  * @param {{ file: string, width: number, height?: number, frameHeight: number }} design
  */
-export async function openDesign(design, box, { grow = false, theme = null, own = 'light' } = {}) {
+export async function openDesign(design, box, { grow = false, still = false, theme = null, own = 'light' } = {}) {
   const frame = document.createElement('iframe');
   frame.name = 'htmlboard-check'; // the probe listens in these frames only
   frame.setAttribute('scrolling', 'no');
@@ -66,12 +67,14 @@ export async function openDesign(design, box, { grow = false, theme = null, own 
   if (!doc?.body) return { frame, finished, win: null, doc: null };
   if (theme) setTheme(doc.documentElement, theme); // again, in case the page's scripts set their own
   if (finished) await settle(doc);
+  if (still) stopAnimations(doc);
   if (grow && !design.height) {
     // Measured once: a page always a bit taller than its frame would grow forever
     const tall = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight));
     if (tall > design.frameHeight) {
       frame.style.height = `${tall}px`;
       await settle(doc); // a page that lays itself out again at its new size (no animation frame: the frame isn't drawn)
+      if (still) stopAnimations(doc); // the ones its new size started
     }
   }
   return { frame, finished, win: frame.contentWindow, doc };
@@ -156,7 +159,7 @@ async function checkDesign(design, box, { theme = null, find = null } = {}) {
   };
   let frame;
   try {
-    const page = await openDesign(design, box, { grow: design.grow, theme });
+    const page = await openDesign(design, box, { grow: design.grow, still: true, theme });
     frame = page.frame;
     if (!page.doc) {
       result.problems.push({ level: 'error', kind: 'blank' });
@@ -195,6 +198,26 @@ async function settle(doc) {
     cap = setTimeout(done, Math.max(QUIET_MS, SETTLE_MS - (performance.now() - start)));
   });
   await Promise.race([doc.fonts?.ready, wait(SETTLE_MS)]); // the fonts the new content asked for
+}
+
+/**
+ * Stops a page's animations and transitions, so it's measured as it is once they're over, not wherever
+ * they happen to be: the ones that end are finished, and the endless ones (a spinner's) canceled.
+ */
+function stopAnimations(doc) {
+  for (const animation of doc.getAnimations()) {
+    const { effect } = animation;
+    const { endTime } = effect.getComputedTiming(); // in ms; a percentage for one that scrolling drives
+    try {
+      if (Number.isFinite(endTime)) {
+        animation.finish();
+        continue;
+      }
+    } catch {
+      // It can't finish, as at a playback rate of 0
+    }
+    animation.cancel();
+  }
 }
 
 /** A same-origin URL as its path from the server's root (`{ path: "/01-screens/app.js" }`), any other as it is */

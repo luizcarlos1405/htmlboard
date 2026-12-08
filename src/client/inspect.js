@@ -47,7 +47,7 @@ export async function inspectDesign({ design, selector, styles = [], depth = DEP
       width,
       height,
       frameHeight: height || (design.fit ? FIT_HEIGHT : DEFAULT_SIZE[1]),
-    }, box, { grow: true, theme: themeFor(design.themes, theme) });
+    }, box, { grow: true, still: true, theme: themeFor(design.themes, theme) });
     if (!page.doc) throw new Error('the page shows nothing');
     const { win, doc } = page;
     let matches = 0;

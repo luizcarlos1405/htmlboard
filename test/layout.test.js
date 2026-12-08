@@ -6,8 +6,8 @@ import path from 'node:path';
 import { startServer } from '../src/index.js';
 import { findBrowser } from '../src/browser.js';
 
-// What the check says of text that goes past its box, in a real browser: the one the canvas would open
-// out of sight. Without one, these tests are skipped.
+// What the check says of text that goes past its box, and of pages that move, in a real browser: the one
+// the canvas would open out of sight. Without one, these tests are skipped.
 const browser = findBrowser();
 
 // Content that goes past its box on purpose: the check has nothing to say of these
@@ -72,6 +72,25 @@ const MEANT = {
   shortened: `<p style="width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis">Pepperoni with extra cheese</p>
     <p style="display: -webkit-box; width: 80px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2">Pepperoni with extra cheese and a lot of basil</p>
     <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap">Votes for pizza</span>`,
+  // A card slides in, a title fades in and a script opens a toast: fine once they're there
+  arriving: `<style>
+      @keyframes slide { from { transform: translateX(300px); } }
+      @keyframes fade { from { opacity: 0.2; } }
+      .card, .toast { width: 200px; }
+      .card { animation: slide 60s both; }
+      .title { animation: fade 60s both; }
+      .toast { transform: translateX(300px); transition: transform 60s; }
+      .toast.open { transform: none; }
+    </style>
+    <p class="card">Pizza</p><p class="title">Tacos</p><p class="toast">Saved</p>
+    <script>const toast = document.querySelector('.toast'); toast.offsetWidth; toast.classList.add('open');</script>`,
+  // A hint sways without end, now at its farthest: past its box
+  swaying: `<style>
+      @keyframes sway { 50% { transform: translateX(60px); } }
+      .box { width: 100px; overflow: hidden; }
+      .hint { width: max-content; animation: sway 8000s -4000s linear infinite; }
+    </style>
+    <div class="box"><p class="hint">Swipe left</p></div>`,
   // Letters round a seal, right up to its edge: the space above them goes past it on every side
   seal: `<svg style="display: block" width="200" viewBox="0 0 200 200">
       <path id="ring" fill="none" d="M100 100m-85 0a85 85 0 1 1 170 0a85 85 0 1 1-170 0"/>
@@ -148,20 +167,36 @@ const WRONG = {
       </svg>`,
     problems: [{ level: 'layout', kind: 'cut', selector: 'svg.seal', overflow: 'hidden', text: 'Put your event on the calendar' }],
   },
+  // The check doesn't wait for it: it sees the page as it is once its animations are over
+  'a word wider than its box, which fades in a minute later': {
+    html: `<style>@keyframes fade { from { opacity: 0; } }</style>
+      <p>Votes</p>
+      <div class="tile" style="width: 60px; animation: fade 1s 60s both">Supercalifragilistic</div>`,
+    problems: [{ level: 'layout', kind: 'spill', selector: '.tile', text: 'Supercalifragilistic' }],
+  },
+  'a card that slides past the edge of the frame, and stays there': {
+    html: `<style>@keyframes slide { to { transform: translateX(300px); } }</style>
+      <p class="card" style="width: 200px; animation: slide 60s both">Pizza</p>`,
+    problems: [{ level: 'layout', kind: 'beyond', frame: 390, elements: [{ selector: 'p.card', right: 548 }] }],
+  },
 };
 
-const page = (body) => `<!DOCTYPE html>
+const page = (body, size = 'width=390, height=600') => `<!DOCTYPE html>
 <html>
 <head>
 <title>Layout</title>
-<meta name="htmlboard" content="width=390, height=600">
+<meta name="htmlboard" content="${size}">
 <style>body { margin: 0; padding: 48px; background: #fff; color: #111; font: 16px/24px sans-serif; }</style>
 </head>
 <body>${body}</body>
 </html>
 `;
 
-describe('Text that goes past its box', { skip: !browser && 'no browser to check it in' }, () => {
+// A card rises from far below a frame that fits its page
+const RISING = page(`<style>@keyframes rise { from { transform: translateY(1200px); } }</style>
+  <p class="card" style="margin: 0; animation: rise 60s both">Pizza</p>`, 'width=390');
+
+describe('Layout, in a real browser', { skip: !browser && 'no browser to check it in' }, () => {
   let dir;
   let server;
   let found; // a design's file → its problems
@@ -169,6 +204,7 @@ describe('Text that goes past its box', { skip: !browser && 'no browser to check
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'htmlboard-layout-'));
     for (const [name, html] of Object.entries(MEANT)) fs.writeFileSync(path.join(dir, `${name}.html`), page(html));
     Object.values(WRONG).forEach(({ html }, i) => fs.writeFileSync(path.join(dir, `wrong-${i}.html`), page(html)));
+    fs.writeFileSync(path.join(dir, 'rising.html'), RISING);
     server = await startServer({ dir, port: 3984, browser });
     const res = await fetch(`${server.url}/api/check`);
     const report = await res.json();
@@ -185,5 +221,13 @@ describe('Text that goes past its box', { skip: !browser && 'no browser to check
   }
   Object.entries(WRONG).forEach(([name, { problems }], i) => {
     test(`by mistake: ${name}`, () => assert.deepEqual(found.get(`wrong-${i}.html`), problems));
+  });
+
+  test('inspect measures a page, and the frame that fits it, once its animations are over', async () => {
+    const res = await fetch(`${server.url}/api/inspect?file=rising.html&selector=.card`);
+    const { height, rows, error } = await res.json();
+    assert.equal(res.status, 200, error);
+    assert.equal(height, 800); // a frame with room to spare, as the canvas starts it
+    assert.deepEqual(rows, [{ depth: 0, selector: 'p.card', x: 48, y: 48, width: 294, height: 24, text: 'Pizza', problems: [] }]);
   });
 });
