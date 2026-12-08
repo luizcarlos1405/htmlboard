@@ -401,14 +401,18 @@ export function layoutProblems(win, doc, measures = measurer(win, doc)) {
     range.selectNodeContents(node);
     const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
     if (!lines.length) continue;
-    const text = {
+    let text = {
       left: Math.min(...lines.map((r) => r.left)),
       right: Math.max(...lines.map((r) => r.right)),
       top: Math.min(...lines.map((r) => r.top)),
       bottom: Math.max(...lines.map((r) => r.bottom)),
     };
-    // A line's box is taller than its line when the line height is small: that much isn't overflow
-    const slack = parseFloat(style(parent).fontSize) * 0.35 + 1 || 6;
+    // On a path, Firefox gives a place outside the whole <text>, which the text can't be at
+    const whole = parent.closest('textPath') && rect(parent.closest('text'));
+    if (whole && waysPast(text, whole).length) text = whole;
+    // A line's box is taller than its letters: that much isn't overflow, in any direction on a path
+    const tall = parseFloat(style(parent).fontSize) * 0.35 + 1 || 6;
+    const slack = { x: whole ? tall : 1, y: tall };
     const found = textLayout(text, slack, parent, body, measures);
     if (found.cut) note(cut, found.cut.el, node, { overflow: found.cut.overflow });
     if (found.spill) note(spilled, found.spill, node, {});
@@ -478,12 +482,11 @@ function textLayout(text, slack, parent, body, measures) {
   return { spill: spill?.el, kept: Boolean(spill) };
 }
 
-/** Which ways a box goes past another, across (x) and down (y), by more than 1 px, or `slack` down */
-function waysPast(inner, outer, slack = 1) {
+/** Which ways a box goes past another, across (x) and down (y), by more than `slack` px */
+function waysPast(inner, outer, slack = { x: 1, y: 1 }) {
   return Object.keys(SIDES).filter((axis) => {
     const [start, end] = SIDES[axis];
-    const room = axis === 'y' ? slack : 1;
-    return inner[start] < outer[start] - room || inner[end] > outer[end] + room;
+    return inner[start] < outer[start] - slack[axis] || inner[end] > outer[end] + slack[axis];
   });
 }
 
@@ -504,7 +507,7 @@ function putOutside(text, slack, parent, hider, axis, { style, rect }) {
   const from = rect(hider)[start] + border;
   const to = rect(hider)[end] - border;
   const outside = (r, room) => r[start] >= to - room || r[end] <= from + room;
-  if (!outside(text, axis === 'y' ? slack : 1)) return false;
+  if (!outside(text, slack[axis])) return false;
   let slide = false;
   let moves = false;
   for (let el = parent; el !== hider; el = el.parentElement) {

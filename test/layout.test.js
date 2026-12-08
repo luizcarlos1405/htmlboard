@@ -72,6 +72,11 @@ const MEANT = {
   shortened: `<p style="width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis">Pepperoni with extra cheese</p>
     <p style="display: -webkit-box; width: 80px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2">Pepperoni with extra cheese and a lot of basil</p>
     <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap">Votes for pizza</span>`,
+  // Letters round a seal, right up to its edge: the space above them goes past it on every side
+  seal: `<svg style="display: block" width="200" viewBox="0 0 200 200">
+      <path id="ring" fill="none" d="M100 100m-85 0a85 85 0 1 1 170 0a85 85 0 1 1-170 0"/>
+      <text font-size="20"><textPath href="#ring" textLength="526">Put your event on the calendar</textPath></text>
+    </svg>`,
 };
 
 // Content that doesn't fit, and what the check says of it
@@ -135,6 +140,13 @@ const WRONG = {
         <div style="display: flex"><p style="flex: 0 0 260px; margin: 0">Pizza</p><p style="flex: 0 0 260px; margin: 0">Tacos and more</p></div>
       </div>`,
     problems: [{ level: 'layout', kind: 'cut', selector: '.peek', overflow: 'hidden', text: 'Tacos and more' }],
+  },
+  'letters round a seal that is too small for them': {
+    html: `<svg class="seal" style="display: block" width="200" viewBox="0 0 200 200">
+        <path id="ring" fill="none" d="M100 100m-96 0a96 96 0 1 1 192 0a96 96 0 1 1-192 0"/>
+        <text font-size="18"><textPath href="#ring" textLength="595">Put your event on the calendar</textPath></text>
+      </svg>`,
+    problems: [{ level: 'layout', kind: 'cut', selector: 'svg.seal', overflow: 'hidden', text: 'Put your event on the calendar' }],
   },
 };
 
