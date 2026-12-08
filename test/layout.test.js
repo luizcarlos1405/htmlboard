@@ -65,6 +65,9 @@ const MEANT = {
   // The toast is fixed to the window, and the flag placed by a box outside the frame that hides its overflow
   escapes: `<div style="height: 60px; overflow: hidden"><p style="position: fixed; top: 100px; left: 48px; margin: 0">Saved</p></div>
     <div style="position: relative"><div style="height: 40px; overflow: hidden"><span style="position: absolute; top: 28px; left: 0">New</span></div></div>`,
+  // Nobody sees the answers until they open: text in the <details>, a paragraph too faint, a wide picture
+  closed: `<details><summary>When does voting end?</summary>On Friday.<p style="color: #eee">At noon.</p><svg width="900" height="900"></svg></details>
+    <div hidden="until-found">On Saturday.<p>At night.</p></div>`,
   // An ellipsis, a clamp, and text for screen readers alone
   shortened: `<p style="width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis">Pepperoni with extra cheese</p>
     <p style="display: -webkit-box; width: 80px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2">Pepperoni with extra cheese and a lot of basil</p>
@@ -76,6 +79,10 @@ const WRONG = {
   'a word wider than its box': {
     html: '<div class="tile" style="width: 60px">Supercalifragilistic</div>',
     problems: [{ level: 'layout', kind: 'spill', selector: '.tile', text: 'Supercalifragilistic' }],
+  },
+  'a word wider than its box, in an open <details>': {
+    html: '<details open><summary>What is it?</summary><p class="answer" style="width: 60px">Supercalifragilistic</p></details>',
+    problems: [{ level: 'layout', kind: 'spill', selector: 'p.answer', text: 'Supercalifragilistic' }],
   },
   'a label its box cuts off': {
     html: '<p class="label" style="width: 80px; overflow: hidden; white-space: nowrap">Pepperoni with extra cheese</p>',

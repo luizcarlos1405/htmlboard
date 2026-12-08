@@ -215,7 +215,7 @@ function addCounted(problems, problem) {
   else problems.push(Object.defineProperty({ ...problem }, 'key', { value: key }));
 }
 
-/** A page's measures, each taken once: an element's computed style, its box, whether it's hidden */
+/** A page's measures, each taken once: an element's computed style and box, whether it or a text is hidden */
 export function measurer(win, doc) {
   const cache = (measure) => {
     const known = new Map();
@@ -226,10 +226,14 @@ export function measurer(win, doc) {
   };
   const style = cache((el) => win.getComputedStyle(el));
   const rect = cache((el) => el.getBoundingClientRect());
-  const hidden = cache((el) => {
-    const own = style(el);
-    return own.visibility !== 'visible' || own.opacity === '0'
-      || Boolean(el.parentElement && el.parentElement !== doc.documentElement && hidden(el.parentElement));
+  // By its own style or by what it's in, such as a closed <details>: the browser gives that text a place too
+  const hidden = cache((node) => {
+    const own = node.nodeType === 1 && style(node);
+    if (own && (own.visibility !== 'visible' || own.opacity === '0')) return true;
+    const up = node.parentElement;
+    if (!up || up === doc.documentElement) return false;
+    const closed = up.localName === 'details' && !up.open && node.localName !== 'summary';
+    return closed || style(up).contentVisibility === 'hidden' || hidden(up);
   });
   // A box that hides or scrolls what overflows it
   const keeps = (el) => style(el).overflowX !== 'visible' || style(el).overflowY !== 'visible';
@@ -393,7 +397,7 @@ export function layoutProblems(win, doc, measures = measurer(win, doc)) {
   const range = doc.createRange();
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const parent = node.parentElement;
-    if (!node.data.trim() || !parent || NOT_TEXT.has(parent.localName) || hidden(parent)) continue;
+    if (!node.data.trim() || !parent || NOT_TEXT.has(parent.localName) || hidden(node)) continue;
     range.selectNodeContents(node);
     const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
     if (!lines.length) continue;
@@ -616,7 +620,7 @@ export function lowContrast(win, doc, measures = measurer(win, doc)) {
   const range = doc.createRange();
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
-    if (!node.data.trim() || !el || seen.has(el) || NOT_TEXT.has(el.localName) || hidden(el)) continue;
+    if (!node.data.trim() || !el || seen.has(el) || NOT_TEXT.has(el.localName) || hidden(node)) continue;
     seen.add(el);
     if (el.closest('svg, [aria-hidden="true"], :disabled, [aria-disabled="true"], [inert]')) continue;
     const ink = rgba(style(el).webkitTextFillColor || style(el).color);
