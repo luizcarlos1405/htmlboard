@@ -12,7 +12,8 @@
 //   - text whose colour is too close to its background's (WCAG AA), as a note: faint text can be meant.
 //
 // What a design means to do is left alone: text that ends in an ellipsis or is clamped, boxes that
-// scroll, content hidden or moved off the page on purpose.
+// scroll, content hidden or moved off the page on purpose, and boxes placed out of the flow, like a
+// dropdown or a tooltip, past the boxes around them.
 
 import { contrastRatio, hex, needs, over, shownRatio } from './contrast.js';
 import { themeFor, showTheme, setTheme, themesOf, inOrder } from './theme.js';
@@ -28,6 +29,7 @@ const NOT_TEXT = new Set(['script', 'style', 'noscript', 'template', 'textarea',
 const PICTURES = new Set(['img', 'svg', 'video', 'canvas', 'picture', 'iframe', 'embed', 'object']);
 const CLIPS = new Set(['hidden', 'clip']);
 const SCROLLS = new Set(['auto', 'scroll']);
+const SIDES = { x: ['left', 'right'], y: ['top', 'bottom'] };
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -379,9 +381,7 @@ export function layoutProblems(win, doc, measures = measurer(win, doc)) {
   if (rect(body).right > width + 1 && hasContent(body)) beyond.push({ el: body, right: Math.round(rect(body).right) });
   else visit(body);
 
-  // Text: cut off by a box that hides what overflows it, or spilling out of its box. Each text is
-  // measured against the boxes around it, from the nearest, up to the first it doesn't fit in (or one
-  // that keeps its overflow inside: past it, nothing can cut it).
+  // Text: cut off by a box that hides what overflows it, or spilling out of its box (see textLayout)
   const cut = new Map(); // box → { overflow, text, count }
   const spilled = new Map();
   const note = (map, box, node, detail) => {
@@ -405,36 +405,131 @@ export function layoutProblems(win, doc, measures = measurer(win, doc)) {
     };
     // A line's box is taller than its line when the line height is small: that much isn't overflow
     const slack = parseFloat(style(parent).fontSize) * 0.35 + 1 || 6;
-    let kept = false;
-    for (let el = parent; el && el !== body; el = el.parentElement) {
-      const s = style(el);
-      if (s.display === 'inline' || s.display === 'contents') continue;
-      const r = rect(el);
-      const overX = text.left < r.left - 1 || text.right > r.right + 1;
-      const overY = text.top < r.top - slack || text.bottom > r.bottom + slack;
-      if (!overX && !overY) {
-        if (keeps(el)) {
-          kept = true;
-          break;
-        }
-        continue;
-      }
-      kept = true;
-      const cuts = (overX && CLIPS.has(s.overflowX)) || (overY && CLIPS.has(s.overflowY));
-      const scrolls = (overX && SCROLLS.has(s.overflowX)) || (overY && SCROLLS.has(s.overflowY));
-      const meant = s.textOverflow === 'ellipsis' || (s.webkitLineClamp && s.webkitLineClamp !== 'none') || r.width <= 2 || r.height <= 2;
-      if (meant) break;
-      if (cuts) note(cut, el, node, { overflow: overX && CLIPS.has(s.overflowX) ? s.overflowX : s.overflowY });
-      else if (!scrolls) note(spilled, el, node, {});
-      break;
-    }
-    if (!kept) bottom = Math.max(bottom, text.bottom);
+    const found = textLayout(text, slack, parent, body, measures);
+    if (found.cut) note(cut, found.cut.el, node, { overflow: found.cut.overflow });
+    if (found.spill) note(spilled, found.spill, node, {});
+    if (!found.kept) bottom = Math.max(bottom, text.bottom);
   }
   for (const media of body.querySelectorAll(MEDIA)) {
     const r = rect(media);
     if (r.width > 0 && r.height > 0 && !hidden(media) && ![...ancestors(media, body)].some(keeps)) bottom = Math.max(bottom, r.bottom);
   }
   return { beyond, cut, spilled, bottom };
+}
+
+/**
+ * What the boxes around a text do to it, from the nearest out:
+ *
+ *   - It spills out of the first box it goes past that shows what goes past it, unless a box further
+ *     out hides or scrolls that part, or shows it in a track moved past its own edge: a carousel at
+ *     its second slide.
+ *   - A box that hides what goes past it cuts the text off, in part or whole. Text that something put
+ *     wholly outside it is hidden on purpose, like a carousel's other slides (see putOutside).
+ *   - A box that scrolls shows what goes past it when scrolled to, like chips in a row that scrolls
+ *     sideways. Text that spills the other way spills all the same: out of a card below the fold.
+ *   - A box positioned absolutely or fixed goes where it's put, past the boxes around it: a count on
+ *     a bell, an open dropdown, a tooltip. From it out, only boxes that hide or scroll what goes past
+ *     them count, and only from its containing block out, as the boxes before that don't clip it.
+ *   - Text inside a box that hides or scrolls what goes past it: nothing further out can cut it.
+ *   - An ellipsis, a clamp or a box of 2 px or less (text only a screen reader reads) is meant.
+ *
+ * Gives the box that cuts it off (`cut`: { el, overflow }) or that it spills out of (`spill`), and
+ * whether it's `kept`: inside a box that keeps it, or found wrong, so it doesn't count for where the
+ * page's content ends.
+ */
+function textLayout(text, slack, parent, body, measures) {
+  const { style, rect, keeps } = measures;
+  let spill = null; // the first box it goes past that shows what goes past it, and which ways: { el, past }
+  let loose = false; // past a box positioned absolutely or fixed
+  let container = null; // that box's containing block, until it's reached
+  for (let el = parent; el && el !== body; el = el.parentElement) {
+    if (container && el !== container) continue;
+    container = null;
+    const s = style(el);
+    if (s.display === 'inline' || s.display === 'contents') continue;
+    if (!loose || keeps(el)) {
+      const r = rect(el);
+      const past = waysPast(text, r, slack);
+      if (!past.length) {
+        const track = spill && waysPast(rect(spill.el), r).some((axis) => spill.past.includes(axis));
+        if (keeps(el)) return { spill: track ? undefined : spill?.el, kept: true };
+      } else {
+        const meant = s.textOverflow === 'ellipsis' || (s.webkitLineClamp && s.webkitLineClamp !== 'none') || r.width <= 2 || r.height <= 2;
+        if (meant) return { kept: true };
+        const overflow = { x: s.overflowX, y: s.overflowY };
+        const hides = past.filter((axis) => CLIPS.has(overflow[axis]));
+        const scrolls = past.filter((axis) => SCROLLS.has(overflow[axis]));
+        if (hides.some((axis) => putOutside(text, slack, parent, el, axis, measures))) return { kept: true };
+        if (hides.length) return { cut: { el, overflow: overflow[hides[0]] }, kept: true };
+        if (scrolls.length) return { spill: scrolls.some((axis) => spill?.past.includes(axis)) ? undefined : spill?.el, kept: true };
+        if (!loose) spill ||= { el, past };
+      }
+    }
+    if (s.position === 'absolute' || s.position === 'fixed') {
+      loose = true;
+      container = containerOf(el, style);
+      if (!container) break;
+    }
+  }
+  return { spill: spill?.el, kept: Boolean(spill) };
+}
+
+/** Which ways a box goes past another, across (x) and down (y), by more than 1 px, or `slack` down */
+function waysPast(inner, outer, slack = 1) {
+  return Object.keys(SIDES).filter((axis) => {
+    const [start, end] = SIDES[axis];
+    const room = axis === 'y' ? slack : 1;
+    return inner[start] < outer[start] - room || inner[end] > outer[end] + room;
+  });
+}
+
+/**
+ * Whether text past a box that hides it, across (x) or down (y), is wholly outside because something
+ * put it there:
+ *
+ *   - It's in a box positioned absolutely or fixed that is wholly outside too: a closed drawer.
+ *   - Across, it's on another slide, about as wide as the box that hides it, or in a row that moves: a
+ *     carousel's track, a ticker.
+ *   - Down, it's on another slide in something that moves: a counter's digits. A block below the edge
+ *     that doesn't move is most often one that didn't fit.
+ */
+function putOutside(text, slack, parent, hider, axis, { style, rect }) {
+  const [start, end] = SIDES[axis];
+  // A box hides what's past the inside of its border
+  const border = parseFloat(style(hider)[axis === 'x' ? 'borderLeftWidth' : 'borderTopWidth']) || 0;
+  const from = rect(hider)[start] + border;
+  const to = rect(hider)[end] - border;
+  const outside = (r, room) => r[start] >= to - room || r[end] <= from + room;
+  if (!outside(text, axis === 'y' ? slack : 1)) return false;
+  let slide = false;
+  let moves = false;
+  for (let el = parent; el !== hider; el = el.parentElement) {
+    const s = style(el);
+    if (s.display === 'inline' || s.display === 'contents') continue;
+    const r = rect(el);
+    if ((s.position === 'absolute' || s.position === 'fixed') && outside(r, 1)) return true;
+    slide ||= r[end] - r[start] > (to - from) * 0.75 && outside(r, (to - from) * 0.25);
+    moves ||= [s.transform, s.translate].some((value) => value && value !== 'none')
+      || /\b(?:transform|translate)\b/.test(s.willChange)
+      || (s.animationName !== 'none' && /\binfinite\b/.test(s.animationIterationCount));
+  }
+  return axis === 'x' ? slide || moves : slide && moves;
+}
+
+/**
+ * The box that a box positioned absolutely or fixed is placed in, its containing block: the nearest
+ * around it that's positioned (for an absolute one), or transformed, filtered or contained; null for
+ * the page's.
+ */
+function containerOf(el, style) {
+  const absolute = style(el).position === 'absolute';
+  for (const up of ancestors(el, el.ownerDocument.documentElement)) {
+    const s = style(up);
+    if (absolute && s.position !== 'static') return up;
+    const changed = [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((value) => value && value !== 'none');
+    if (changed || /\b(?:layout|paint|strict|content)\b/.test(s.contain) || /\b(?:transform|translate|rotate|scale|perspective|filter)\b/.test(s.willChange)) return up;
+  }
+  return null;
 }
 
 // Icons the pages draw from sprites that don't have them. Each sprite is read once, however many
